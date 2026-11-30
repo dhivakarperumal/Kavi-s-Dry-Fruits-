@@ -91,11 +91,7 @@ const router = createHashRouter([
       },
       {
         path: "/addtocart",
-        element: (
-          <PrivateRouter>
-            {withLoading(AddToCart)}
-          </PrivateRouter>
-        ),
+        element: withLoading(AddToCart),
       },
       {
         path: "/addtofav",

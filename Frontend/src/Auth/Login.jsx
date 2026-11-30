@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { FaEye, FaEyeSlash, FaWhatsapp, FaEnvelope, FaPhone } from "react-icons/fa";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import GoogleSignInButton from "./GoogleSignInButton";
 import api from "../services/api";
 import { useAuth } from "../PrivateRouter/AuthContext";
@@ -104,6 +104,7 @@ const useCountdown = (initial = 0) => {
 const Login = () => {
   // Shared
   const navigate      = useNavigate();
+  const location      = useLocation();
   const { user, login } = useAuth();
   const [activeTab, setActiveTab] = useState("email"); // "email" | "whatsapp"
 
@@ -125,11 +126,18 @@ const Login = () => {
   const [message,      setMessage]      = useState("");
   const [msgType,      setMsgType]      = useState(""); // "success" | "error" | "info"
 
+  const getPostLoginPath = useCallback((role) => {
+    if (role?.toLowerCase() === "admin") return "/adminpanel";
+    const from = location.state?.from;
+    if (!from?.pathname) return "/";
+    return `${from.pathname}${from.search || ""}${from.hash || ""}`;
+  }, [location.state]);
+
   useEffect(() => {
     if (!user) return;
 
-    navigate(user.role?.toLowerCase() === "admin" ? "/adminpanel" : "/", { replace: true });
-  }, [user, navigate]);
+    navigate(getPostLoginPath(user.role), { replace: true });
+  }, [user, navigate, getPostLoginPath]);
 
   const showMsg = (text, type = "error") => { setMessage(text); setMsgType(type); };
   const clearMsg = () => { setMessage(""); setMsgType(""); };
@@ -165,7 +173,7 @@ const Login = () => {
       };
       login(userData, data.token);
       showMsg("Login successful! Redirecting...", "success");
-      setTimeout(() => navigate(normalizedRole === "admin" ? "/adminpanel" : "/"), 1000);
+      setTimeout(() => navigate(getPostLoginPath(normalizedRole)), 1000);
     } catch (err) {
       showMsg(err.response?.data?.message || "Invalid email or password.");
     }
@@ -202,7 +210,7 @@ const Login = () => {
       };
       login(userData, data.token);
       showMsg("Google login successful!", "success");
-      setTimeout(() => navigate(data.role?.toLowerCase() === "admin" ? "/adminpanel" : "/"), 1000);
+      setTimeout(() => navigate(getPostLoginPath(normalizedRole)), 1000);
     } catch (err) {
       const isNetworkError = !err.response && (err.code === "ERR_NETWORK" || err.message === "Network Error");
       const isServiceUnavailable = err.response?.status === 503;
@@ -271,7 +279,7 @@ const Login = () => {
       };
       login(userData, data.token);
       showMsg("Verified! Logging you in...", "success");
-      setTimeout(() => navigate(normalizedRole === "admin" ? "/adminpanel" : "/"), 1000);
+      setTimeout(() => navigate(getPostLoginPath(normalizedRole)), 1000);
     } catch (err) {
       showMsg(err.response?.data?.message || "Verification failed.");
     } finally {

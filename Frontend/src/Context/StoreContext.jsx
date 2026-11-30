@@ -8,13 +8,27 @@ import { parseWeightToGrams, formatStockDisplay, isSameProduct, getProductCartUs
 import { normalizeCategory, normalizeCombo, normalizeProduct } from "../utils/catalog";
 
 const StoreContext = createContext();
+const GUEST_CART_KEY = "guestCart";
+
+const readGuestCart = () => {
+  const savedCart = localStorage.getItem(GUEST_CART_KEY);
+  if (!savedCart) return [];
+
+  try {
+    const parsedCart = JSON.parse(savedCart);
+    return Array.isArray(parsedCart) ? parsedCart : [];
+  } catch (error) {
+    console.error("Failed to read saved guest cart:", error);
+    return [];
+  }
+};
 
 export const StoreProvider = ({ children }) => {
   const { user } = useAuth();
   const [userData, setUserData] = useState(null);
   const [allProducts, setAllProducts] = useState([]);
   const [allCategories, setAllCategories] = useState([]);
-  const [cartItems, setCartItems] = useState([]);
+  const [cartItems, setCartItems] = useState(() => user ? [] : readGuestCart());
   const [favItems, setFavItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadingProducts, setLoadingProducts] = useState(true);
@@ -31,18 +45,53 @@ export const StoreProvider = ({ children }) => {
         try {
           // Fetch CART from MySQL API
           const cartRes = await api.get(`/cart/${userIdToUse}`);
-          setCartItems(cartRes.data || []);
-          console.log(`✓ Cart synced for user: ${userIdToUse}`);
+          let syncedCart = Array.isArray(cartRes.data) ? cartRes.data : [];
+          const guestCart = readGuestCart();
 
-          // Fetch FAVORITES from MySQL API
+          for (const item of guestCart) {
+            const existing = syncedCart.find((cartItem) => cartItem.docId === item.docId);
+            const quantity = (Number(existing?.quantity) || 0) + (Number(item.quantity) || 1);
+            const image = item.image || item.imageUrl || "";
+
+            await api.post(`/cart/${userIdToUse}`, {
+              productId: item.productId || item.id,
+              name: item.name || "Unknown Product",
+              category: item.category || "General",
+              price: item.price || 0,
+              quantity,
+              image,
+              selectedWeight: item.selectedWeight || "default",
+              weights: item.weights || [],
+              prices: item.prices || {},
+              docId: item.docId,
+            });
+
+            syncedCart = existing
+              ? syncedCart.map((cartItem) => cartItem.docId === item.docId
+                ? { ...cartItem, quantity }
+                : cartItem)
+              : [...syncedCart, { ...item, image, quantity }];
+          }
+
+          if (guestCart.length > 0) {
+            localStorage.removeItem(GUEST_CART_KEY);
+          }
+
+          setCartItems(syncedCart);
+          console.log(`✓ Cart synced for user: ${userIdToUse}`);
+        } catch (err) {
+          console.error("API Data Fetch Error:", err.message);
+          toast.error("Unable to sync your cart. Please try again.");
+        }
+
+        try {
           const favRes = await api.get(`/favorites/${userIdToUse}`);
           setFavItems(favRes.data || []);
         } catch (err) {
-          console.error("API Data Fetch Error:", err.message);
-          // toast.error("Unable to sync your cart/wishlist.");
+          console.error("Favorites API Fetch Error:", err.message);
         }
       } else {
-        setCartItems([]);
+        setCartItems(readGuestCart());
         setFavItems([]);
       }
 
@@ -116,28 +165,26 @@ export const StoreProvider = ({ children }) => {
   // 🔥 CART SYSTEM
   // ============================
   const addToCart = async (product) => {
-    if (!user) return toast.error("Login to add to cart!");
-
     try {
       const productId = String(product.id || product.productId || "unknown");
       const weight = String(product.selectedWeight || "default");
       const docId = `${productId}_${weight}`.replace(/[\/\\.#\s]+/g, "_");
       // Extract the most reliable user ID available
-      const userIdToUse = String(
+      const userIdToUse = user ? String(
         user.user_id || 
         user.userUuid || 
         user.userId || 
         user.uid || 
         user.id || 
         ""
-      ).trim().replace(/^:/, ""); // Remove any accidental leading colon
+      ).trim().replace(/^:/, "") : ""; // Remove any accidental leading colon
 
-      if (!userIdToUse) {
+      if (user && !userIdToUse) {
         console.error("[Cart-Error] No valid User ID found in user object:", user);
         return toast.error("Session error: Please log out and log back in.");
       }
 
-      console.log(`[Cart-Action] Adding to cart for user: ${userIdToUse}`);
+      if (user) console.log(`[Cart-Action] Adding to cart for user: ${userIdToUse}`);
       
       // Local update check
       const existing = cartItems.find((c) => c.docId === docId);
@@ -178,30 +225,27 @@ export const StoreProvider = ({ children }) => {
         }
       }
 
-      await api.post(`/cart/${userIdToUse}`, {
-        productId,
-        name: product.name || "Unknown Product",
-        category: product.category || "General",
-        price: product.price || 0,
-        quantity: newQty,
-        image: product.image || product.img || product.imageUrl || "",
-        selectedWeight: weight,
-        weights: product.weights || [],
-        prices: product.prices || {},
-        id: product.id,
-        type: product.type || 'single',
-        docId,
-      });
+      if (user) {
+        await api.post(`/cart/${userIdToUse}`, {
+          productId,
+          name: product.name || "Unknown Product",
+          category: product.category || "General",
+          price: product.price || 0,
+          quantity: newQty,
+          image: product.image || product.img || product.imageUrl || "",
+          selectedWeight: weight,
+          weights: product.weights || [],
+          prices: product.prices || {},
+          id: product.id,
+          type: product.type || 'single',
+          docId,
+        });
+      }
 
-      // Update local state for immediate feedback
-      setCartItems((prev) => {
-        if (existing) {
-          return prev.map((item) =>
-            item.docId === docId ? { ...item, quantity: newQty } : item
-          );
-        }
-        return [
-          ...prev,
+      const updatedCart = existing
+        ? cartItems.map((item) => item.docId === docId ? { ...item, quantity: newQty } : item)
+        : [
+          ...cartItems,
           {
             id: docId || product.id,
             type: product.type || 'single',
@@ -217,7 +261,8 @@ export const StoreProvider = ({ children }) => {
             prices: product.prices,
           },
         ];
-      });
+      setCartItems(updatedCart);
+      if (!user) localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedCart));
 
       toast.success(existing ? "Quantity updated!" : "Added to cart!");
     } catch (err) {
@@ -227,7 +272,7 @@ export const StoreProvider = ({ children }) => {
   };
 
   const increaseQuantity = async (item) => {
-    if (!user || !item?.docId) return;
+    if (!item?.docId) return;
     try {
       const matchedProd = allProducts.find(
         (p) => isSameProduct(p, item)
@@ -254,42 +299,50 @@ export const StoreProvider = ({ children }) => {
         }
       }
 
-      const userIdToUse = String(user.user_id || user.userUuid || user.userId || user.uid || "");
-      await api.post(`/cart/${userIdToUse}/update-quantity`, {
-        docId: item.docId,
-        quantity: newQty,
-      });
-      setCartItems((prev) =>
-        prev.map((i) => (i.docId === item.docId ? { ...i, quantity: newQty } : i))
-      );
+      if (user) {
+        const userIdToUse = String(user.user_id || user.userUuid || user.userId || user.uid || "");
+        await api.post(`/cart/${userIdToUse}/update-quantity`, {
+          docId: item.docId,
+          quantity: newQty,
+        });
+      }
+      const updatedCart = cartItems.map((i) => (i.docId === item.docId ? { ...i, quantity: newQty } : i));
+      setCartItems(updatedCart);
+      if (!user) localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedCart));
     } catch {
       toast.error("Failed to update quantity.");
     }
   };
 
   const decreaseQuantity = async (item) => {
-    if (!user || !item?.docId || item.quantity <= 1) return;
+    if (!item?.docId || item.quantity <= 1) return;
     try {
-      const userIdToUse = String(user.user_id || user.userUuid || user.userId || user.uid || "");
       const newQty = (item.quantity || 0) - 1;
-      await api.post(`/cart/${userIdToUse}/update-quantity`, {
-        docId: item.docId,
-        quantity: newQty,
-      });
-      setCartItems((prev) =>
-        prev.map((i) => (i.docId === item.docId ? { ...i, quantity: newQty } : i))
-      );
+      if (user) {
+        const userIdToUse = String(user.user_id || user.userUuid || user.userId || user.uid || "");
+        await api.post(`/cart/${userIdToUse}/update-quantity`, {
+          docId: item.docId,
+          quantity: newQty,
+        });
+      }
+      const updatedCart = cartItems.map((i) => (i.docId === item.docId ? { ...i, quantity: newQty } : i));
+      setCartItems(updatedCart);
+      if (!user) localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedCart));
     } catch {
       toast.error("Failed to decrease quantity.");
     }
   };
 
   const removeItem = async (docId) => {
-    if (!user || !docId) return;
+    if (!docId) return;
     try {
-      const userIdToUse = String(user.user_id || user.userUuid || user.userId || user.uid || "");
-      await api.delete(`/cart/${userIdToUse}/${docId}`);
-      setCartItems((prev) => prev.filter((i) => i.docId !== docId));
+      if (user) {
+        const userIdToUse = String(user.user_id || user.userUuid || user.userId || user.uid || "");
+        await api.delete(`/cart/${userIdToUse}/${docId}`);
+      }
+      const updatedCart = cartItems.filter((i) => i.docId !== docId);
+      setCartItems(updatedCart);
+      if (!user) localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedCart));
       toast.success("Item removed");
     } catch {
       toast.error("Remove failed");
@@ -367,6 +420,7 @@ export const StoreProvider = ({ children }) => {
   const clearCart = async () => {
     if (!user) {
       setCartItems([]);
+      localStorage.removeItem(GUEST_CART_KEY);
       return;
     }
     try {
@@ -399,7 +453,6 @@ export const StoreProvider = ({ children }) => {
   const sanitizeForId = (v) => String(v ?? "default").replace(/[\/\\.#\s]+/g, "_");
 
   const updateWeight = async (cartItemId, newWeight, newPrice) => {
-    if (!user) return toast.error("Login to update weight");
     if (!cartItemId || !newWeight) return toast.error("Invalid item or weight");
 
     const prevCart = JSON.parse(JSON.stringify(cartItems || []));
@@ -431,30 +484,41 @@ export const StoreProvider = ({ children }) => {
       const safeNewWeight = sanitizeForId(newWeight);
       const newDocId = `${baseProductId}_${safeNewWeight}`;
 
-      // Optimistic update
-      setCartItems((current) => {
-        return current.map((item) => {
-          if (item.id === cartItemId) {
-            return {
-              ...item,
-              id: newDocId,
-              selectedWeight: newWeight,
-              price: newPrice,
-            };
-          }
-          return item;
-        });
-      });
+      const updatedItem = {
+        ...currentItem,
+        id: newDocId,
+        docId: newDocId,
+        selectedWeight: newWeight,
+        price: newPrice,
+      };
+      const existingNewWeight = cartItems.find(
+        (item) => item.docId === newDocId && item.docId !== currentItem.docId
+      );
+      const updatedCart = existingNewWeight
+        ? cartItems
+          .filter((item) => item.docId !== (currentItem.docId || cartItemId) && item.docId !== newDocId)
+          .concat({
+            ...existingNewWeight,
+            quantity: (Number(existingNewWeight.quantity) || 0) + (Number(currentItem.quantity) || 1),
+            selectedWeight: newWeight,
+            price: newPrice,
+          })
+        : cartItems.map((item) =>
+          item.id === cartItemId || item.docId === cartItemId ? updatedItem : item
+        );
+      setCartItems(updatedCart);
 
-      // Update on server
-      const userIdToUse = String(user.user_id || user.userUuid || user.userId || user.uid || "");
-      
-      await api.post(`/cart/${userIdToUse}/update-weight`, {
-        oldDocId: cartItemId,
-        newDocId,
-        newWeight,
-        newPrice
-      });
+      if (user) {
+        const userIdToUse = String(user.user_id || user.userUuid || user.userId || user.uid || "");
+        await api.post(`/cart/${userIdToUse}/update-weight`, {
+          oldDocId: currentItem.docId || cartItemId,
+          newDocId,
+          newWeight,
+          newPrice
+        });
+      } else {
+        localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedCart));
+      }
 
       toast.success("Weight updated!");
     } catch (err) {
