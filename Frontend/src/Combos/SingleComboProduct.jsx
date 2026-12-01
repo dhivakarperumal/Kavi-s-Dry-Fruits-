@@ -9,7 +9,7 @@ import { Helmet } from "react-helmet-async";
 import LodingPage from "../Component/LoadingPage";
 import api from "../services/api";
 import { isLowStock, getProductCartUsage } from "../utils/stockUtils";
-import { normalizeCombo } from "../utils/catalog";
+import { getComboPrice, normalizeCombo } from "../utils/catalog";
 
 const getMetaDescription = (value) => {
   const description = String(value || "").replace(/\s+/g, " ").trim();
@@ -19,7 +19,7 @@ const getMetaDescription = (value) => {
 const SingleComboProduct = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { allProducts, addToCart, addToFav, loadingProducts, cartItems } = useStore();
+  const { allProducts, addToCart, addToFav, loadingProducts, cartItems, openStoreDrawer } = useStore();
 
   const [product, setProduct] = useState(null);
   const [productLoading, setProductLoading] = useState(true);
@@ -120,8 +120,8 @@ const SingleComboProduct = () => {
 
   // --- Pricing Logic (robust fallback for MySQL combos) ---
   // comboDetails stores {mrp, offerPrice, totalWeight} but may be empty
-  const mrp = Number(product.mrp) || Number(product.comboDetails?.mrp) || Number(product.price) || 0;
-  const offerPrice = Number(product.offerPrice) || Number(product.comboDetails?.offerPrice) || Number(product.price) || mrp;
+  const mrp = Number(product.mrp) || Number(product.comboDetails?.mrp) || getComboPrice(product);
+  const offerPrice = getComboPrice(product) || mrp;
   const averageRating = product.rating ? Number(product.rating).toFixed(1) : "4.5";
   const comboStock = Number(product.stock ?? product.totalStock ?? 0);
   const isOutOfStock = comboStock <= 0;
@@ -163,6 +163,7 @@ const SingleComboProduct = () => {
       image: product.images?.[0],
       selectedWeight: weight,
     });
+    openStoreDrawer("cart");
   };
 
   const handleAddToFav = () => {
@@ -172,6 +173,7 @@ const SingleComboProduct = () => {
       image: product.images?.[0],
       price: offerPrice,
     });
+    openStoreDrawer("wishlist");
 
   };
 

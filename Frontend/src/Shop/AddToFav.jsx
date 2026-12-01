@@ -1,4 +1,3 @@
-import { useNavigate } from "react-router-dom";
 import { FaShoppingCart } from "react-icons/fa";
 import PageHeader from "../Component/PageHeader";
 import { useStore } from "../Context/StoreContext";
@@ -13,9 +12,8 @@ const AddToFav = () => {
     removeFavItem,
     addToCart,
     clearFav,
+    openStoreDrawer,
   } = useStore();
-
-  const navigate = useNavigate();
 
   const addAllToCart = async () => {
     for (const item of favItems) {
@@ -37,7 +35,7 @@ const AddToFav = () => {
       });
     }
     toast.success("All wishlist products added to cart!");
-    navigate("/addtocart");
+    openStoreDrawer("cart");
   };
 
 
@@ -136,7 +134,7 @@ const AddToFav = () => {
                                 category: isCombo ? "Combo" : (item.category || "General"),
                                 qty: 1,
                               });
-                              navigate("/addtocart");
+                              openStoreDrawer("cart");
                             }}
                             className="px-5 py-2 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition cursor-pointer"
                           >

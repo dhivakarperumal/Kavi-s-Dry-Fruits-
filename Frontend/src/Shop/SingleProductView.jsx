@@ -21,7 +21,7 @@ const getMetaDescription = (value) => {
 const SingleProductView = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { allProducts, addToCart, addToFav, loadingProducts, cartItems } = useStore();
+  const { allProducts, addToCart, addToFav, loadingProducts, cartItems, openStoreDrawer } = useStore();
 
   const [product, setProduct] = useState(null);
   const [productLoading, setProductLoading] = useState(true);
@@ -210,6 +210,7 @@ const SingleProductView = () => {
       image: product.images?.[0],
       selectedWeight: weight,
     });
+    openStoreDrawer("cart");
   };
 
   const handleAddToFav = () => {
@@ -220,6 +221,7 @@ const SingleProductView = () => {
       image: product.images?.[0],
       price,
     });
+    openStoreDrawer("wishlist");
   };
 
   const handleReviewSubmit = async () => {

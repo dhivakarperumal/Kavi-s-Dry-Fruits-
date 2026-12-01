@@ -13,6 +13,7 @@ export const SOCKET_URL = (
     ? import.meta.env.VITE_LOCAL_SOCKET_URL || "https://kavisdryfruits.com"
     : import.meta.env.VITE_SOCKET_URL || API_URL.replace(/\/api$/, "")
 ).replace(/\/+$/, "");
+const apiOverrideName = isLocalHost ? "VITE_LOCAL_API_URL" : "VITE_API_URL";
 
 const api = axios.create({
   baseURL: API_URL,
@@ -36,7 +37,7 @@ api.interceptors.response.use(
     const isNetworkIssue = !status && !!error?.message && /network|timeout|connection|failed/i.test(error.message);
 
     if (isNetworkIssue) {
-      console.warn(`[API] Backend unavailable at ${API_URL}. Start the backend server or set VITE_API_URL to a working API url.`);
+      console.warn(`[API] Backend unavailable at ${API_URL}. Start the backend server or set ${apiOverrideName} to a working API URL.`);
     } else if (status) {
       console.error(`[API] Request failed with status ${status}:`, error.message);
     }

@@ -6,6 +6,7 @@ import { IoCartOutline } from "react-icons/io5";
 import { Link } from "react-router-dom";
 import { toast } from "react-hot-toast";
 import OptimizedImage from "./OptimizedImage";
+import { useStore } from "../Context/StoreContext";
 import { formatStockDisplay, isProductOutOfStock, isLowStock, checkVariantStock } from "../utils/stockUtils";
 
 const ProductCard = React.memo(({
@@ -17,6 +18,7 @@ const ProductCard = React.memo(({
   favItems = [],
   priority = false,
 }) => {
+  const { openStoreDrawer } = useStore();
   const isFavorite = favItems.some(item => String(item.productId) === String(product.id));
   const stock = Number(product.stock ?? product.totalStock ?? 0);
   const isCombo = product.category === "Combo" || product.type === "combo";
@@ -64,6 +66,7 @@ const ProductCard = React.memo(({
       selectedWeight: activeWeight,
       price: finalPrice,
     });
+    openStoreDrawer("wishlist");
   };
 
   const handleAddToCart = (e) => {
@@ -85,6 +88,7 @@ const ProductCard = React.memo(({
       price: finalPrice,
       weights: product.weights,
     });
+    openStoreDrawer("cart");
   };
 
   return (

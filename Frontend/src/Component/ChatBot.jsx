@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
+import { useStore } from "../Context/StoreContext";
 import api from "../services/api";
 import "./ChatBot.css";
 
@@ -198,6 +199,7 @@ const QUICK_ACTIONS = [
 // ─── Main ChatBot Component ───────────────────────────────────────────────────
 const ChatBot = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
+  const { openStoreDrawer } = useStore();
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -407,7 +409,7 @@ const ChatBot = ({ isOpen, onClose }) => {
         break;
 
       case "wishlist":
-        addMessage({ from: "bot", type: "text", text: "❤️ Opening your wishlist!", action: { label: "Open Wishlist", href: "/account" } });
+        addMessage({ from: "bot", type: "text", text: "❤️ Opening your wishlist!", action: { label: "Open Wishlist", href: "/addtofav" } });
         break;
 
       case "offers":
@@ -487,7 +489,13 @@ const ChatBot = ({ isOpen, onClose }) => {
   };
 
   const handleActionClick = (href) => {
-    navigate(href);
+    if (href === "/addtocart") {
+      openStoreDrawer("cart");
+    } else if (href === "/addtofav") {
+      openStoreDrawer("wishlist");
+    } else {
+      navigate(href);
+    }
     onClose();
   };
 

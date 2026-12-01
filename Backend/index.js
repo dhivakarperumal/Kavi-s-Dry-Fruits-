@@ -19,6 +19,7 @@ const couponRoutes = require('./src/routers/couponRoutes');
 const invoiceRoutes = require('./src/routers/invoiceRoutes');
 const stockRoutes = require('./src/routers/stockRoutes');
 const orderRoutes = require('./src/routers/orderRoutes');
+const paymentRoutes = require('./src/routers/paymentRoutes');
 const healthRoutes = require('./src/routers/healthRoutes');
 const addressRoutes = require('./src/routers/addressRoutes');
 const dealerRoutes = require('./src/routers/dealerRoutes');
@@ -93,6 +94,7 @@ app.use('/api/coupons', couponRoutes);
 app.use('/api/invoices', invoiceRoutes);
 app.use('/api/stock-history', stockRoutes);
 app.use('/api/orders', orderRoutes);
+app.use('/api/payments', paymentRoutes);
 app.use('/api/health-benefits', healthRoutes);
 app.use('/api/addresses', addressRoutes);
 app.use('/api/dealers', dealerRoutes);
@@ -161,6 +163,10 @@ io.on('connection', (socket) => {
 });
 
 const startServer = async () => {
+  if (!String(process.env.RAZORPAY_KEY_ID || '').trim() || !String(process.env.RAZORPAY_KEY_SECRET || '').trim()) {
+    console.warn('Razorpay credentials are missing; online payments will return 503 until configured.');
+  }
+
   try {
     await db.query('SELECT 1');
     console.log('✓ MySQL Connected Successfully');

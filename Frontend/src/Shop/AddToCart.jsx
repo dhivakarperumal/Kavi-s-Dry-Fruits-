@@ -288,11 +288,6 @@ const AddToCart = () => {
     );
   }, [cartItems]);
 
-  // Minimum purchase config
-  const MIN_PURCHASE = 400;
-  const isMinimumMet = cartTotal >= MIN_PURCHASE;
-  const remaining = Math.max(0, MIN_PURCHASE - cartTotal);
-
   // Guarded proceed handler
   const handleProceed = useCallback(() => {
     // Check aggregated stock for all items
@@ -341,16 +336,8 @@ const AddToCart = () => {
       }
     }
 
-    if (!isMinimumMet) {
-      toast.error(
-        `Minimum purchase is ₹${MIN_PURCHASE}. Add ₹${remaining.toFixed(
-          2
-        )} more to proceed.`
-      );
-      return;
-    }
     navigate("/checkout");
-  }, [cartItems, allProducts, isMinimumMet, remaining, navigate]);
+  }, [cartItems, allProducts, navigate]);
 
   return (
     <>
@@ -472,24 +459,10 @@ const AddToCart = () => {
 
               <button
                 onClick={handleProceed}
-                disabled={!isMinimumMet}
-                className={
-                  "mt-6 w-full px-4 py-2 rounded transition " +
-                  (isMinimumMet
-                    ? "bg-green-600 text-white hover:bg-green-700 cursor-pointer"
-                    : "bg-gray-300 text-gray-600 cursor-not-allowed")
-                }
+                className="mt-6 w-full rounded bg-green-600 px-4 py-2 text-white transition hover:bg-green-700"
               >
                 Proceed to Checkout
               </button>
-
-              {/* Minimum purchase notice */}
-              {!isMinimumMet && (
-                <p className="mt-2 text-sm text-red-600">
-                  Minimum order value is ₹{MIN_PURCHASE}. Add ₹
-                  {remaining.toFixed(2)} more to enable checkout.
-                </p>
-              )}
             </div>
           </div>
         )}

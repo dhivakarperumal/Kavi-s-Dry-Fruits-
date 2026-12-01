@@ -20,6 +20,11 @@ const normalizeImages = (value) => parseArray(value)
   .filter((image) => typeof image === "string" && image.trim())
   .map(normalizeImageUrl);
 
+export const getComboPrice = (combo) => {
+  const details = parseJson(combo.comboDetails, {});
+  return Number(combo.offerPrice || combo.price || details.offerPrice || details.mrp || 0);
+};
+
 export const normalizeProduct = (product) => {
   const variants = parseArray(product.variants);
   const images = normalizeImages(product.images);
@@ -62,7 +67,7 @@ export const normalizeCombo = (combo) => {
   const details = parseJson(combo.comboDetails, {});
   const items = parseArray(combo.comboItems ?? combo.combos);
   const images = normalizeImages(combo.images);
-  const offerPrice = Number(combo.offerPrice || combo.price || details.offerPrice || details.mrp || 0);
+  const offerPrice = getComboPrice({ ...combo, comboDetails: details });
   const mrp = Number(combo.mrp || details.mrp || offerPrice || 0);
   let weight = String(details.totalWeight || combo.totalWeight || "");
 

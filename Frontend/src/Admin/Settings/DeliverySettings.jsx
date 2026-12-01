@@ -290,7 +290,7 @@ const DeliverySettings = () => {
                 Delivery Settings
               </h2>
               <p className="text-slate-500 text-sm font-medium">
-                Configure global shipping charges for your store.
+                Online checkout charges ₹100 per started 1000 g within Tamil Nadu and ₹150 per started 1000 g for other Indian states, with no free-delivery threshold. The legacy flat-rate controls below do not change checkout fees; distance settings affect delivery estimates only.
               </p>
             </div>
           </div>

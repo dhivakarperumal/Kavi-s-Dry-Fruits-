@@ -10,6 +10,7 @@ import ScrollToTop from "./Component/ScrollToTop";
 import Header from "./Component/Header";
 import SEO from "./Component/SEO";
 import ChatBot from "./Component/ChatBot";
+import StoreDrawer from "./Component/StoreDrawer";
 
 const routeSEO = {
   "/": {
@@ -119,6 +120,7 @@ const App = () => {
       <ScrollToTop />
       <Header />
       <Navbar />
+      <StoreDrawer />
       <Outlet />
       <Footer />
       

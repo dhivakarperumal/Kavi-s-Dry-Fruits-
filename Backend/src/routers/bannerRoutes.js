@@ -3,6 +3,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const bannerController = require('../controllers/bannerController');
+const { authenticate, requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
 const bannerUploadDir = path.join(__dirname, '../../uploads/banners');
@@ -19,9 +20,9 @@ const upload = multer({
 
 router.get('/', bannerController.getBanners);
 router.get('/:id', bannerController.getBannerById);
-router.post('/upload', upload.single('image'), bannerController.uploadBannerImage);
-router.post('/', bannerController.addBanner);
-router.put('/:id', bannerController.updateBanner);
-router.delete('/:id', bannerController.deleteBanner);
+router.post('/upload', authenticate, requireAdmin, upload.single('image'), bannerController.uploadBannerImage);
+router.post('/', authenticate, requireAdmin, bannerController.addBanner);
+router.put('/:id', authenticate, requireAdmin, bannerController.updateBanner);
+router.delete('/:id', authenticate, requireAdmin, bannerController.deleteBanner);
 
 module.exports = router;

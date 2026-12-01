@@ -14,7 +14,7 @@ import { useStore } from "../Context/StoreContext";
 import Search from "./Search";
 
 const Navbar = () => {
-  const { favItems, cartItems, allProducts, allCategories } = useStore();
+  const { favItems, cartItems, allProducts, allCategories, openStoreDrawer } = useStore();
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -355,19 +355,19 @@ const Navbar = () => {
               <Search />
             </div>
 
-            <Link to="/addtofav" onClick={() => setMenuOpen(false)} className="relative border border-green1 rounded-full p-2 text-green-700 hover:bg-primary hover:text-white">
+            <button type="button" onClick={() => { setMenuOpen(false); openStoreDrawer("wishlist"); }} aria-label="Open wishlist" className="relative border border-green1 rounded-full p-2 text-green-700 hover:bg-primary hover:text-white cursor-pointer">
               <FaHeart size={18} />
               <span className="absolute -top-1 -right-1 bg-primary text-white text-xs w-4 h-4 rounded-full flex items-center justify-center">
                 {favItems?.length || 0}
               </span>
-            </Link>
+            </button>
 
-            <Link to="/addtocart" onClick={() => setMenuOpen(false)} className="relative border border-green1 rounded-full p-2 text-primary hover:bg-primary hover:text-white">
+            <button type="button" onClick={() => { setMenuOpen(false); openStoreDrawer("cart"); }} aria-label="Open cart" className="relative border border-green1 rounded-full p-2 text-primary hover:bg-primary hover:text-white cursor-pointer">
               <IoCartOutline size={18} />
               <span className="absolute -top-1 -right-1 bg-primary text-white text-xs w-4 h-4 rounded-full flex items-center justify-center">
                 {cartItems?.length || 0}
               </span>
-            </Link>
+            </button>
 
             {/* User Dropdown */}
             <div className="relative" ref={userDropdownRef}>

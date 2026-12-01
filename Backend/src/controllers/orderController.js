@@ -77,37 +77,70 @@ const getOrderById = async (req, res) => {
 
 const createOrder = async (req, res) => {
   const connection = await db.getConnection();
+  let paymentAttemptId = null;
   try {
     await connection.beginTransaction();
 
+    const isAdminManualOrder = String(req.user.role || '').toLowerCase() === 'admin' && !req.body.razorpayOrderId;
+    let orderData = req.body;
+    let verifiedPaymentId = req.body.paymentId || null;
+
+    if (!isAdminManualOrder) {
+      const razorpayOrderId = String(req.body.razorpayOrderId || '');
+      const requestedPaymentId = String(req.body.paymentId || '');
+      const [attempts] = await connection.query(
+        'SELECT id, paymentId, orderData, status FROM payment_attempts WHERE razorpayOrderId = ? AND userId = ? LIMIT 1 FOR UPDATE',
+        [razorpayOrderId, req.user.userUuid || String(req.user.userId)]
+      );
+      const attempt = attempts[0];
+      if (attempt?.status === 'completed' && attempt.paymentId === requestedPaymentId) {
+        const [existingOrders] = await connection.query(
+          'SELECT orderId FROM orders WHERE paymentId = ? LIMIT 1',
+          [requestedPaymentId]
+        );
+        await connection.rollback();
+        return res.json({ message: 'Order already created', orderId: existingOrders[0]?.orderId || null });
+      }
+      if (!attempt || attempt.status !== 'verified' || attempt.paymentId !== requestedPaymentId) {
+        await connection.rollback();
+        return res.status(403).json({ message: 'A verified payment is required to create this order.' });
+      }
+
+      orderData = typeof attempt.orderData === 'string'
+        ? JSON.parse(attempt.orderData)
+        : attempt.orderData;
+      verifiedPaymentId = attempt.paymentId;
+      paymentAttemptId = attempt.id;
+    }
+
     const userId = req.user.userUuid || String(req.user.userId);
-    const clientName = req.body.clientName || null;
-    const clientPhone = req.body.clientPhone || null;
-    const clientGST = req.body.clientGST || null;
-    const email = req.body.email || null;
-    const shippingAddress = req.body.shippingAddress || {};
-    const area = req.body.area || null;
-    const pincode = req.body.pincode || null;
-    const lat = req.body.lat !== undefined ? req.body.lat : null;
-    const lng = req.body.lng !== undefined ? req.body.lng : null;
-    const distance = req.body.distance !== undefined ? req.body.distance : null;
-    const delivery_charge = req.body.delivery_charge !== undefined ? req.body.delivery_charge : 0;
-    const delivery_days = req.body.delivery_days !== undefined ? req.body.delivery_days : 0;
-    const customerType = req.body.customerType || null;
-    const paymentMode = req.body.paymentMode || null;
-    const paymentStatus = req.body.paymentStatus || null;
-    const paymentId = req.body.paymentId || null;
-    const orderStatus = req.body.orderStatus || 'Order Placed';
-    const shippingCharge = req.body.shippingCharge !== undefined ? req.body.shippingCharge : 0;
-    const items = req.body.items || [];
-    const gstAmount = req.body.gstAmount !== undefined ? req.body.gstAmount : 0;
-    const totalAmount = req.body.totalAmount !== undefined ? req.body.totalAmount : 0;
-    const docketNumber = req.body.docketNumber || null;
-    const cancelReason = req.body.cancelReason || null;
-    const couponCode = req.body.couponCode || null;
+    const clientName = orderData.clientName || null;
+    const clientPhone = orderData.clientPhone || null;
+    const clientGST = orderData.clientGST || null;
+    const email = orderData.email || null;
+    const shippingAddress = orderData.shippingAddress || {};
+    const area = orderData.area || null;
+    const pincode = orderData.pincode || null;
+    const lat = orderData.lat !== undefined ? orderData.lat : null;
+    const lng = orderData.lng !== undefined ? orderData.lng : null;
+    const distance = orderData.distance !== undefined ? orderData.distance : null;
+    const delivery_charge = orderData.delivery_charge !== undefined ? orderData.delivery_charge : 0;
+    const delivery_days = orderData.delivery_days !== undefined ? orderData.delivery_days : 0;
+    const customerType = orderData.customerType || null;
+    const paymentMode = isAdminManualOrder ? orderData.paymentMode || null : 'Online Payment';
+    const paymentStatus = isAdminManualOrder ? orderData.paymentStatus || 'Pending' : 'Paid';
+    const paymentId = verifiedPaymentId;
+    const orderStatus = isAdminManualOrder ? orderData.orderStatus || 'Order Placed' : 'Order Placed';
+    const shippingCharge = orderData.shippingCharge !== undefined ? orderData.shippingCharge : 0;
+    const items = orderData.items || [];
+    const gstAmount = orderData.gstAmount !== undefined ? orderData.gstAmount : 0;
+    const totalAmount = orderData.totalAmount !== undefined ? orderData.totalAmount : 0;
+    const docketNumber = isAdminManualOrder ? orderData.docketNumber || null : null;
+    const cancelReason = isAdminManualOrder ? orderData.cancelReason || null : null;
+    const couponCode = orderData.couponCode || null;
 
     // Generate sequential Order ID if not provided or to ensure format ORD0001
-    let orderId = req.body.orderId;
+    let orderId = isAdminManualOrder ? orderData.orderId : null;
     if (!orderId || !orderId.startsWith('ORD')) {
       const [lastOrder] = await connection.query('SELECT orderId FROM orders WHERE orderId LIKE "ORD%" ORDER BY id DESC LIMIT 1');
       if (lastOrder.length === 0) {
@@ -127,7 +160,7 @@ const createOrder = async (req, res) => {
 
     if (couponCode) {
       const [couponRows] = await connection.query(
-        'SELECT id, usageLimit, usedCount FROM coupons WHERE code = ? AND status = "active" FOR UPDATE',
+        'SELECT id, usageLimit, usedCount FROM coupons WHERE UPPER(code) = UPPER(?) AND status = "active" FOR UPDATE',
         [couponCode]
       );
 
@@ -237,6 +270,16 @@ const createOrder = async (req, res) => {
       }
     }
 
+    if (paymentAttemptId) {
+      const [updatedAttempt] = await connection.query(
+        'UPDATE payment_attempts SET status = ? WHERE id = ? AND status = ?',
+        ['completed', paymentAttemptId, 'verified']
+      );
+      if (updatedAttempt.affectedRows !== 1) {
+        throw new Error('Payment attempt is no longer available for order creation.');
+      }
+    }
+
     await connection.commit();
 
     res.json({ id: result.insertId, message: 'Order created and stock updated', orderId });
@@ -304,9 +347,9 @@ const createOrder = async (req, res) => {
     }
   } catch (error) {
     try { await connection.rollback(); } catch (rbErr) { console.error('Rollback failed:', rbErr.message); }
-    console.error('Order creation failed:', error);
+    console.error('Order creation failed:', error.message);
     if (!res.headersSent) {
-      res.status(500).json({ error: error.message });
+      res.status(500).json({ message: 'Unable to create order.' });
     }
   } finally {
     connection.release();

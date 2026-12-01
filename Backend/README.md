@@ -86,6 +86,10 @@ Set `GOOGLE_CLIENT_ID` in the backend process environment to the same OAuth Web 
 
 In Google Cloud Console, open that OAuth Web client and add every frontend origin under **Authorized JavaScript origins** (for example, `http://localhost:5173`, `http://127.0.0.1:5173` if used, and `https://kavisdryfruits.com`). Origins must match the browser address exactly, including scheme and port. A Google error saying `Missing required parameter: client_id` means the browser received an older/different frontend build without a client ID; an origin-not-allowed error must be fixed in the OAuth client's origin list and cannot be fixed in application code. A 503 from the production `/api/auth/google-login` endpoint means the deployed API service or proxy is unavailable; deploy the current backend and check the hosting service's logs and health before retrying.
 
+Online Razorpay payments require `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in the backend environment. Set them in local `Backend/.env` for development and in the production backend host's environment/secrets settings for deployment; `.env` files are ignored by Git and are not uploaded with the source. Use a matching key ID and secret for the intended Razorpay mode, then restart or redeploy the backend. Do not put either credential in frontend environment variables or commit them. If either credential is missing from the running backend, `POST /api/payments/order` returns `503` and the backend logs a warning at startup without exposing credential values.
+
+Checkout delivery is calculated from total item weight, rounded up to each started 1000 g: Tamil Nadu is ₹100 per 1000 g and other Indian states use ₹150 per 1000 g. There is no free-delivery subtotal threshold. The backend recalculates the fee before payment; the checkout displays that quote and requires the customer to review it if the fee changes.
+
 Admin web-push notifications require VAPID credentials on the backend. Generate a key pair from the `Backend` directory with `npx web-push generate-vapid-keys`, then set these variables in the production backend environment:
 
 ```

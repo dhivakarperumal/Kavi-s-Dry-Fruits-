@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const multer = require('multer');
 const { getHealthBenefits, createHealthBenefit, updateHealthBenefit, deleteHealthBenefit } = require('../controllers/healthController');
+const { authenticate, requireAdmin } = require('../middleware/auth');
 const router = express.Router();
 
 const imageUploadDir = path.join(__dirname, '../../uploads/health-benefits/images');
@@ -54,8 +55,8 @@ const upload = multer({
 });
 
 router.get('/', getHealthBenefits);
-router.post('/', upload.fields([{ name: 'images', maxCount: 20 }, { name: 'videoFiles', maxCount: 20 }]), createHealthBenefit);
-router.put('/:id', upload.fields([{ name: 'images', maxCount: 20 }, { name: 'videoFiles', maxCount: 20 }]), updateHealthBenefit);
-router.delete('/:id', deleteHealthBenefit);
+router.post('/', authenticate, requireAdmin, upload.fields([{ name: 'images', maxCount: 20 }, { name: 'videoFiles', maxCount: 20 }]), createHealthBenefit);
+router.put('/:id', authenticate, requireAdmin, upload.fields([{ name: 'images', maxCount: 20 }, { name: 'videoFiles', maxCount: 20 }]), updateHealthBenefit);
+router.delete('/:id', authenticate, requireAdmin, deleteHealthBenefit);
 
 module.exports = router;

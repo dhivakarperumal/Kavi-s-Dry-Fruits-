@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useMemo } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, useMemo } from "react";
 import { useAuth } from "../PrivateRouter/AuthContext";
 
 import { toast } from "react-hot-toast";
@@ -30,8 +30,16 @@ export const StoreProvider = ({ children }) => {
   const [allCategories, setAllCategories] = useState([]);
   const [cartItems, setCartItems] = useState(() => user ? [] : readGuestCart());
   const [favItems, setFavItems] = useState([]);
+  const [activeStoreDrawer, setActiveStoreDrawer] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadingProducts, setLoadingProducts] = useState(true);
+
+  const openStoreDrawer = useCallback((drawer) => {
+    setActiveStoreDrawer(drawer);
+  }, []);
+  const closeStoreDrawer = useCallback(() => {
+    setActiveStoreDrawer(null);
+  }, []);
 
   // ============================
   // 🔥 AUTH + CART/FAV FETCHING
@@ -539,6 +547,9 @@ export const StoreProvider = ({ children }) => {
         allCategories,
         cartItems,
         favItems,
+        activeStoreDrawer,
+        openStoreDrawer,
+        closeStoreDrawer,
         addToCart,
         addToFav,
         increaseQuantity,
@@ -548,7 +559,7 @@ export const StoreProvider = ({ children }) => {
         clearCart,
         clearFav,
         updateWeight,
-      }), [user, userData, loading, loadingProducts, allProducts, allCategories, cartItems, favItems, addToCart, addToFav, increaseQuantity, decreaseQuantity, removeItem, removeFavItem, clearCart, clearFav, updateWeight])}
+      }), [user, userData, loading, loadingProducts, allProducts, allCategories, cartItems, favItems, activeStoreDrawer, openStoreDrawer, closeStoreDrawer, addToCart, addToFav, increaseQuantity, decreaseQuantity, removeItem, removeFavItem, clearCart, clearFav, updateWeight])}
     >
       {children}
     </StoreContext.Provider>

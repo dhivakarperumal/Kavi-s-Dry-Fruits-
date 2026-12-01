@@ -1,11 +1,22 @@
   // Checkout.jsx
   import { useState, useEffect, useMemo } from "react";
   import { useStore } from "../Context/StoreContext";
-  import PageHeader from "../Component/PageHeader";
   import { useNavigate, useLocation } from "react-router-dom";
   import emailjs from "@emailjs/browser";
   import { toast } from "react-hot-toast";
   import { Helmet } from "react-helmet-async";
+  import {
+    FiArrowLeft,
+    FiCheck,
+    FiCreditCard,
+    FiMapPin,
+    FiMinus,
+    FiPlus,
+    FiShield,
+    FiShoppingBag,
+    FiTag,
+    FiTruck,
+  } from "react-icons/fi";
   import api from "../services/api";
   import axios from "axios";
   import { isLowStock, formatStockDisplay, parseWeightToGrams, isSameProduct } from "../utils/stockUtils";
@@ -16,6 +27,54 @@
     const base = it?.productId || it?.id || "item";
     const weight = it?.selectedWeight || it?.weight || "def";
     return index !== undefined ? `${base}_${weight}_${index}` : `${base}_${weight}`;
+  };
+
+  const getQuotedItemPrice = (item, index, quoteItems) => {
+    const quotedItem = quoteItems?.[index];
+    const itemId = String(item.productId || (item.docId ? item.docId.split("_")[0] : item.id) || "");
+    const quotedItemId = String(quotedItem?.productId || quotedItem?.id || "");
+    const isCombo = String(item.type || "").toLowerCase().includes("combo") ||
+      String(item.category || "").toLowerCase().includes("combo");
+    const selectedWeight = String(item.selectedWeight || item.weight || item.weights?.[0] || "").trim().toLowerCase();
+    const quotedWeight = String(quotedItem?.selectedWeight || "").trim().toLowerCase();
+    const quotedPrice = Number(quotedItem?.price);
+
+    if (
+      quotedItem &&
+      itemId === quotedItemId &&
+      Number.isFinite(quotedPrice) &&
+      (isCombo || selectedWeight === quotedWeight)
+    ) {
+      return quotedPrice;
+    }
+
+    return parseFloat(item.price) || 0;
+  };
+
+  const getItemWeightGrams = (item) => {
+    const selectedWeight = parseWeightToGrams(item.selectedWeight || item.weight);
+    if (selectedWeight > 0) return selectedWeight;
+
+    const comboWeight = parseWeightToGrams(item.totalWeight || item.comboDetails?.totalWeight);
+    if (comboWeight > 0) return comboWeight;
+
+    const comboItems = item.combos || item.comboItems || [];
+    return Array.isArray(comboItems)
+      ? comboItems.reduce((total, comboItem) => total + parseWeightToGrams(comboItem?.weight), 0)
+      : 0;
+  };
+
+  const getDeliveryRatePerKg = (state) => {
+    const normalizedState = String(state || "").trim().toLowerCase().replace(/[\s_-]+/g, "");
+    if (!normalizedState) return 0;
+    return normalizedState === "tamilnadu" || normalizedState === "tn" ? 100 : 150;
+  };
+
+  const calculateShippingCharge = (weightGrams, state) => {
+    const ratePerKg = getDeliveryRatePerKg(state);
+    return ratePerKg > 0 && weightGrams > 0
+      ? Math.ceil(weightGrams / 1000) * ratePerKg
+      : 0;
   };
 
   const Checkout = () => {
@@ -38,9 +97,6 @@
       street: "",
       country: "India",
     });
-
-    // Payment method fixed to online
-    const paymentMethod = "Online Payment";
 
     const [savedAddresses, setSavedAddresses] = useState([]);
     const [isPlacingOrder, setIsPlacingOrder] = useState(false);
@@ -169,11 +225,12 @@
     const [couponCode, setCouponCode] = useState("");
     const [appliedCoupon, setAppliedCoupon] = useState(null);
     const [couponDiscount, setCouponDiscount] = useState(0);
+    const [serverQuote, setServerQuote] = useState(null);
 
     useEffect(() => {
       const fetchShippingSettings = async () => {
         try {
-          const res = await api.get("/settings");
+          const res = await api.get("/settings/public");
           if (res.data) setShippingSettings((prev) => ({ ...prev, ...res.data }));
         } catch (err) {
           console.error("Fetch shipping settings error:", err);
@@ -186,6 +243,13 @@
     const subtotal = useMemo(() => {
       return itemsToCheckout.reduce((acc, item) => acc + calculateItemTotal(item), 0);
     }, [itemsToCheckout]);
+    const totalWeightGrams = useMemo(
+      () => itemsToCheckout.reduce((total, item) => {
+        const quantity = parseInt(item.qty || item.quantity || 1, 10) || 1;
+        return total + getItemWeightGrams(item) * quantity;
+      }, 0),
+      [itemsToCheckout]
+    );
 
     // Recalculate discount whenever subtotal or appliedCoupon changes
     useEffect(() => {
@@ -204,7 +268,6 @@
     // ---------------- Delivery & Distance Logic ----------------
     const [deliveryInfo, setDeliveryInfo] = useState({
       distance: 0,
-      charge: 0,
       time: "Enter location",
       days: 0,
       lat: 0,
@@ -228,12 +291,12 @@
       return R * c;
     };
 
-    const getDeliveryRules = (distance) => {
-      if (distance <= 15) return { charge: 40, time: "Same Day", days: 0 };
-      if (distance <= 100) return { charge: 60, time: "1–2 Days", days: 1 };
-      if (distance <= 400) return { charge: 90, time: "2–3 Days", days: 2 };
-      if (distance <= 1000) return { charge: 140, time: "3–5 Days", days: 4 };
-      return { charge: 200, time: "5–8 Days", days: 7 };
+    const getDeliveryEstimate = (distance) => {
+      if (distance <= 15) return { time: "Same Day", days: 0 };
+      if (distance <= 100) return { time: "1–2 Days", days: 1 };
+      if (distance <= 400) return { time: "2–3 Days", days: 2 };
+      if (distance <= 1000) return { time: "3–5 Days", days: 4 };
+      return { time: "5–8 Days", days: 7 };
     };
 
     const updateDeliveryByLocation = async () => {
@@ -243,7 +306,6 @@
       if (!zip && !city && !street && !state) {
         setDeliveryInfo({
           distance: 0,
-          charge: 0,
           time: "Enter location",
           days: 0,
           lat: 0,
@@ -264,9 +326,6 @@
             format: "json",
             limit: 1,
             "accept-language": "en"
-          },
-          headers: {
-            "User-Agent": "KavisDryFruits/1.0"
           }
         });
 
@@ -277,8 +336,7 @@
           const fallbackQuery = [city, zip, "India"].filter(Boolean).join(", ");
           if (fallbackQuery !== searchQuery) {
             const fallbackRes = await axios.get(`https://nominatim.openstreetmap.org/search`, {
-              params: { q: fallbackQuery, format: "json", limit: 1, "accept-language": "en" },
-              headers: { "User-Agent": "KavisDryFruits/1.0" }
+              params: { q: fallbackQuery, format: "json", limit: 1, "accept-language": "en" }
             });
             if (fallbackRes.data && fallbackRes.data.length > 0) {
               geoData = fallbackRes.data[0];
@@ -311,11 +369,10 @@
           const buffer = parseFloat(shippingSettings.distance_buffer || "0");
           const dist = Math.ceil((roadDist * multiplier) + buffer);
 
-          const rules = getDeliveryRules(dist);
+          const rules = getDeliveryEstimate(dist);
           
           setDeliveryInfo({
             distance: dist,
-            charge: subtotal >= 999 ? 0 : rules.charge,
             time: rules.time,
             days: rules.days,
             lat: destLat,
@@ -323,7 +380,7 @@
             areaName: display_name
           });
         } else {
-          setDeliveryInfo(prev => ({ ...prev, distance: 0, charge: 0, areaName: "Location not found" }));
+          setDeliveryInfo(prev => ({ ...prev, distance: 0, areaName: "Location not found" }));
         }
       } catch (error) {
         console.error("Geocoding error:", error);
@@ -344,8 +401,7 @@
           const { latitude, longitude } = position.coords;
           try {
             const response = await axios.get(
-              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=en`,
-              { headers: { "User-Agent": "KavisDryFruits/1.0" } }
+              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=en`
             );
 
             if (response.data && response.data.address) {
@@ -375,7 +431,7 @@
                   }
                 });
                 roadDist = distRes.data.distance;
-              } catch (routeErr) {
+              } catch {
                 roadDist = calculateDistance(WAREHOUSE.lat, WAREHOUSE.lng, latitude, longitude) * 1.3;
               }
 
@@ -383,11 +439,10 @@
               const buffer = parseFloat(shippingSettings.distance_buffer || "0");
               const dist = Math.ceil((roadDist * multiplier) + buffer);
 
-              const rules = getDeliveryRules(dist);
+              const rules = getDeliveryEstimate(dist);
 
               setDeliveryInfo({
                 distance: dist.toFixed(2),
-                charge: subtotal >= 999 ? 0 : rules.charge,
                 time: rules.time,
                 days: rules.days,
                 lat: latitude,
@@ -419,7 +474,7 @@
         updateDeliveryByLocation();
       }, 800);
       return () => clearTimeout(timer);
-    }, [form.zip, form.city, form.street, form.state, subtotal, shippingSettings.store_latitude, shippingSettings.store_longitude]);
+    }, [form.zip, form.city, form.street, form.state, totalWeightGrams, shippingSettings.store_latitude, shippingSettings.store_longitude]);
 
     const handleApplyCoupon = async () => {
       if (!couponCode.trim()) {
@@ -447,16 +502,21 @@
       toast.success("Coupon removed");
     };
 
-    const shippingCost = deliveryInfo.charge;
-
-    const MIN_PURCHASE = 300;
+    const shippingRatePerKg = getDeliveryRatePerKg(form.state);
+    const shippingWeightUnits = Math.ceil(totalWeightGrams / 1000);
+    const shippingCost = calculateShippingCharge(totalWeightGrams, form.state);
 
     const finalAmount = useMemo(() => {
       return Math.max(0, subtotal + shippingCost - couponDiscount);
     }, [subtotal, shippingCost, couponDiscount]);
+    const displayedAmount = serverQuote?.totalAmount ?? finalAmount;
+    const displayedSubtotal = serverQuote?.subtotalAmount ?? subtotal;
+    const displayedDiscount = serverQuote?.discountAmount ?? couponDiscount;
+    const displayedShippingCharge = serverQuote?.shippingCharge ?? shippingCost;
 
-    const isMinimumMet = useMemo(() => subtotal >= MIN_PURCHASE, [subtotal]);
-    const remainingToMin = useMemo(() => Math.max(0, MIN_PURCHASE - subtotal), [subtotal]);
+    useEffect(() => {
+      setServerQuote(null);
+    }, [itemsToCheckout, form, deliveryInfo, appliedCoupon]);
 
     // ---------------- Validation ----------------
     const validateField = (name, value) => {
@@ -655,7 +715,7 @@
     };
 
     // ---------------- Place order (save to Firestore + update stock) ----------------
-    const placeOrder = async (paymentId = "") => {
+    const placeOrder = async (paymentResponse, paymentOrder) => {
       const userIdToUse = String(
         user?.user_id || 
         user?.userUuid || 
@@ -674,57 +734,28 @@
         throw new Error("Cart is empty.");
       }
 
-      const trimmedCartItems = itemsToCheckout.map((item) => {
-        const safeImage = item.image || (item.images && item.images[0]) || "";
-        const actualProductId = String(item.productId || (item.docId ? item.docId.split("_")[0] : null) || item.id || "");
-        return {
-          id: actualProductId,
-          productId: actualProductId,
-          cartItemId: item.id,
-          name: item.name,
-          image: safeImage,
-          weight: item.selectedWeight || item.weight || "",
-          price: parsePrice(item.price || 0),
-          qty: parseInt(item.qty || item.quantity || 1, 10),
-          type: item.type || "single",
-        };
-      });
-
-      const orderData = {
-        userId: userIdToUse,
-        clientName: form.fullname,
-        clientPhone: form.contact,
-        email: form.email,
-        shippingAddress: form,
-        customerType: "Online Customer",
-        paymentMode: "Online Payment",
-        paymentStatus: "Paid",
-        paymentId: paymentId,
-        orderStatus: "Order Placed",
-        shippingCharge: shippingCost,
-        delivery_charge: deliveryInfo.charge,
-        area: form.city,
-        pincode: form.zip,
-        lat: deliveryInfo.lat,
-        lng: deliveryInfo.lng,
-        distance: deliveryInfo.distance,
-        delivery_days: deliveryInfo.days,
-        items: trimmedCartItems,
-        gstAmount: 0, 
-        couponCode: appliedCoupon?.code || null,
-        discountAmount: couponDiscount,
-        totalAmount: finalAmount,
-      };
-
       try {
-        // Save order to MySQL (Backend now handles stock reduction in a transaction)
-        await api.post("/orders", orderData);
+        await api.post("/payments/verify", {
+          razorpay_order_id: paymentResponse.razorpay_order_id,
+          razorpay_payment_id: paymentResponse.razorpay_payment_id,
+          razorpay_signature: paymentResponse.razorpay_signature,
+        });
+        const orderResponse = await api.post("/orders", {
+          razorpayOrderId: paymentResponse.razorpay_order_id,
+          paymentId: paymentResponse.razorpay_payment_id,
+        });
+        const orderData = paymentOrder.orderData;
+        const trustedItems = orderData.items.map((item) => ({
+          ...item,
+          qty: item.qty || item.quantity,
+        }));
 
         // Post-order actions
         sendInvoiceEmail({
           ...orderData,
-          fullname: form.fullname,
-          cartItems: trimmedCartItems
+          orderId: orderResponse.data.orderId,
+          fullname: orderData.clientName,
+          cartItems: trustedItems,
         });
         await saveAddressAfterPayment();
         if (!checkoutProduct) clearCart();
@@ -745,11 +776,6 @@
 
       if (!user) {
         toast.error("Please log in to place an order.");
-        return;
-      }
-
-      if (!isMinimumMet) {
-        toast.error(`Minimum order value is ₹${MIN_PURCHASE}. Add ₹${remainingToMin.toFixed(2)} more to proceed.`);
         return;
       }
 
@@ -800,9 +826,57 @@
       }
 
       setIsPlacingOrder(true);
-      setProcessingMessage("Opening secure payment...");
+      setProcessingMessage("Calculating your order securely...");
 
       try {
+        const paymentOrderResponse = await api.post("/payments/order", {
+          items: itemsToCheckout.map((item) => ({
+            productId: String(item.productId || (item.docId ? item.docId.split("_")[0] : null) || item.id || ""),
+            type: String(item.type || "").toLowerCase().includes("combo") ||
+              String(item.category || "").toLowerCase().includes("combo") ? "combo" : "single",
+            selectedWeight: item.selectedWeight || item.weight || item.weights?.[0] || "",
+            quantity: parseInt(item.qty || item.quantity || 1, 10),
+          })),
+          shippingAddress: form,
+          location: { lat: deliveryInfo.lat, lng: deliveryInfo.lng },
+          couponCode: appliedCoupon?.code || null,
+        });
+        const paymentOrder = paymentOrderResponse.data;
+        const orderData = paymentOrder.orderData;
+        const validDeliveryQuote =
+          orderData.deliveryPricingMethod === "weight-per-started-kg" &&
+          Number(orderData.deliveryRatePerKg) === shippingRatePerKg &&
+          Number(orderData.deliveryWeightUnits) === shippingWeightUnits &&
+          Math.round(Number(orderData.shippingCharge || 0) * 100) === Math.round(shippingCost * 100) &&
+          Math.round(Number(orderData.totalAmount || 0) * 100) === Number(paymentOrder.amount);
+        if (!validDeliveryQuote) {
+          setServerQuote(null);
+          setIsPlacingOrder(false);
+          toast.error("The payment server has outdated delivery rates. Restart or redeploy the latest backend before accepting payments.");
+          return;
+        }
+
+        const previousAmounts = serverQuote || {
+          subtotalAmount: subtotal,
+          discountAmount: couponDiscount,
+          shippingCharge: shippingCost,
+          totalAmount: finalAmount,
+        };
+        const changedAmounts = ["subtotalAmount", "discountAmount", "shippingCharge", "totalAmount"]
+          .some((key) => Math.round(Number(previousAmounts[key] || 0) * 100) !== Math.round(Number(orderData[key] || 0) * 100));
+        const changedItemPrices = itemsToCheckout.some((item, index) => {
+          const currentPrice = getQuotedItemPrice(item, index, serverQuote?.items);
+          const quotedPrice = Number(orderData.items?.[index]?.price);
+          return Number.isFinite(quotedPrice) && Math.round(currentPrice * 100) !== Math.round(quotedPrice * 100);
+        });
+        setServerQuote(orderData);
+        if (changedAmounts || changedItemPrices) {
+          setIsPlacingOrder(false);
+          toast.error("Your prices or delivery charge changed. Review the updated order total and continue again.");
+          return;
+        }
+        setProcessingMessage("Opening secure payment...");
+
         // create and append razorpay script
         const script = document.createElement("script");
         script.src = "https://checkout.razorpay.com/v1/checkout.js";
@@ -815,22 +889,22 @@
 
         script.onload = () => {
           const options = {
-            // key: "rzp_live_AemM2AyOody9mU",
-            key:"rzp_test_SGj8n5SyKSE10b",
-            amount: Math.round(finalAmount * 100), 
-            currency: "INR",
+            key: paymentOrder.keyId,
+            amount: paymentOrder.amount,
+            currency: paymentOrder.currency,
+            order_id: paymentOrder.razorpayOrderId,
             name: "Kavi DryFruits",
             description: "Order Payment",
             handler: async (response) => {
               try {
                 setProcessingMessage("Payment successful. Finalizing your order...");
-                await placeOrder(response?.razorpay_payment_id || "");
+                await placeOrder(response, paymentOrder);
                 toast.success("Order placed successfully!");
                 setIsPlacingOrder(false);
                 navigate("/account", { state: { goToOrders: true } });
               } catch (err) {
-                console.error("Post-payment order error:", err);
-                toast.error("Order placement failed after payment.");
+                console.error("Payment verification or order finalization failed:", err.response?.status || err.message);
+                toast.error("We could not confirm the payment and order. Contact support if payment was deducted.");
                 setIsPlacingOrder(false);
               }
             },
@@ -873,7 +947,10 @@
         document.body.appendChild(script);
       } catch (err) {
         console.error("Payment error:", err);
-        toast.error("Something went wrong while starting payment.");
+        const errorMessage = err.response?.status === 404
+          ? "Checkout API is missing. Restart the backend or deploy the updated API."
+          : err.response?.data?.message || "Something went wrong while starting payment.";
+        toast.error(errorMessage);
         setIsPlacingOrder(false);
       }
     };
@@ -917,9 +994,6 @@
       "Puducherry",
     ];
 
-    // ---------------- Minimum purchase rule ----------------
-    // (Using the values calculated in useMemo above)
-
     return (
       <>
       <Helmet>
@@ -953,7 +1027,45 @@
     <meta property="og:type" content="website" />
   </Helmet>
 
-        <PageHeader title="Check Out Page" subtitle="shop" curpage="Check Out Page" />
+        <header className="border-b border-emerald-100 bg-white">
+          <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+            <button
+              type="button"
+              onClick={() => navigate(-1)}
+              className="mb-5 inline-flex items-center gap-2 text-sm font-semibold text-slate-500 transition hover:text-emerald-700"
+            >
+              <FiArrowLeft />
+              Continue shopping
+            </button>
+            <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
+              <div>
+                <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-emerald-700">Secure checkout</p>
+                <h1 className="text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">Complete your order</h1>
+                <p className="mt-2 text-sm text-slate-500">Review your items and delivery details before payment.</p>
+              </div>
+              <div className="flex items-center gap-2 self-start rounded-full border border-emerald-100 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 sm:self-auto">
+                <FiShield className="h-4 w-4" />
+                Secure payment
+              </div>
+            </div>
+            <div className="mt-7 flex max-w-2xl items-center gap-3 text-xs font-bold sm:gap-5">
+              <div className="flex items-center gap-2 text-emerald-700">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-600 text-white"><FiCheck /></span>
+                <span>Cart</span>
+              </div>
+              <span className="h-px flex-1 bg-emerald-200" />
+              <div className="flex items-center gap-2 text-emerald-800">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-100 ring-1 ring-emerald-300">2</span>
+                <span>Delivery</span>
+              </div>
+              <span className="h-px flex-1 bg-slate-200" />
+              <div className="flex items-center gap-2 text-slate-400">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100">3</span>
+                <span>Payment</span>
+              </div>
+            </div>
+          </div>
+        </header>
         {isPlacingOrder && (
           <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 px-4 backdrop-blur-sm">
             <div className="w-full max-w-sm rounded-2xl bg-white p-8 text-center shadow-2xl">
@@ -969,399 +1081,383 @@
             </div>
           </div>
         )}
-        <div className="bg-Beach min-h-screen py-10 px-4 sm:px-10 grid md:grid-cols-3 gap-8">
+        <main className="min-h-screen bg-gradient-to-b from-emerald-50/70 via-slate-50 to-white px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
+          <div className="mx-auto grid max-w-7xl grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.35fr)] lg:gap-8">
 
-          {/* Move Product sidebar first so product details show before Billing Details */}
-          <div className="border w-full overflow-hidden border-green-500 rounded-xl p-6 bg-white shadow-sm h-fit md:sticky md:top-4">
-            {/* Product Table */}
-            <div className="border border-green-400  rounded-lg p-4 mb-6 bg-white">
-              <h3 className="text-lg font-bold mb-3">Products</h3>
+          <aside className="w-full space-y-5 lg:sticky lg:top-28">
+            <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+              <div className="mb-7 flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-700">Your order</p>
+                  <h2 className="mt-1 text-xl font-black text-slate-900">Items in your bag</h2>
+                </div>
+                <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600">
+                  {itemsToCheckout.length} {itemsToCheckout.length === 1 ? "item" : "items"}
+                </span>
+              </div>
 
-              {/* Scrollable container */}
-              <div className="overflow-auto max-h-64 pr-2">
-                <table className=" w-full text-sm border-collapse">
-                  <thead className="sticky top-0 bg-white z-10">
-                    <tr className="border-b">
-                      <th className="py-2 px-2 w-12 text-left">S.No</th>
-                      <th className="py-2 px-2 w-20 text-left">Image</th>
-                      <th className="py-2 px-2 text-left">Product</th>
-                      <th className="py-2 px-2 w-24 text-right">Price</th>
-                      <th className="py-3 px-3 w-28 text-center">Qty</th>
-                      <th className="py-2 px-2 w-28 text-right">Total</th>
-                    </tr>
-                  </thead>
+              {itemsToCheckout.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-10 text-center">
+                  <FiShoppingBag className="mx-auto h-8 w-8 text-slate-400" />
+                  <p className="mt-3 font-bold text-slate-800">Your bag is empty</p>
+                  <p className="mt-1 text-sm text-slate-500">Add some favourites before checking out.</p>
+                </div>
+              ) : (
+                <div className="max-h-[440px] space-y-3 overflow-y-auto pr-1">
+                  {itemsToCheckout.map((item, index) => {
+                    const itemKey = getItemKey(item, index);
+                    const productImage =
+                      item?.image ||
+                      item?.img ||
+                      item?.imageURL ||
+                      item?.imageUrl ||
+                      item?.photo ||
+                      (item?.images && item.images[0]) ||
+                      "/images/default-product.png";
+                    const qty = parseInt(item.qty || item.quantity || 1, 10) || 1;
+                    const price = getQuotedItemPrice(item, index, serverQuote?.items);
+                    const itemTotal = price * qty;
+                    const prodId = String(item.productId || (item.docId ? item.docId.split("_")[0] : item.id) || "");
+                    const matchedProduct = allProducts?.find((product) =>
+                      String(product.id) === prodId || String(product.productId) === prodId
+                    );
+                    const isCombo =
+                      item.category === "Combo" ||
+                      item.type === "combo" ||
+                      matchedProduct?.category === "Combo" ||
+                      matchedProduct?.type === "combo";
+                    const availableStock = Number(
+                      matchedProduct?.stock ?? matchedProduct?.totalStock ?? item.stock ?? item.totalStock ?? 0
+                    );
+                    const totalRequested = itemsToCheckout
+                      .filter((entry) => {
+                        const entryId = String(entry.productId || (entry.docId ? entry.docId.split("_")[0] : entry.id) || "");
+                        return entryId === prodId;
+                      })
+                      .reduce((total, entry) => {
+                        const entryQty = parseInt(entry.qty || entry.quantity || 1, 10) || 1;
+                        if (isCombo) return total + entryQty;
+                        return total + parseWeightToGrams(entry.selectedWeight || entry.weight || entry.weights?.[0]) * entryQty;
+                      }, 0);
+                    const exceedsStock = availableStock > 0 && totalRequested > availableStock;
+                    const lowStock = !exceedsStock && isLowStock(availableStock, isCombo);
 
-                  <tbody>
-                    {itemsToCheckout.map((item, index) => {
-                      const itemKey = getItemKey(item, index);
-                      const productImage =
-                        item?.image ||
-                        item?.img ||
-                        item?.imageURL ||
-                        item?.imageUrl ||
-                        item?.photo ||
-                        (item?.images && item.images[0]) ||
-                        "/images/default-product.png";
-
-                      const qty = parseInt(item.qty || item.quantity || 1, 10) || 1;
-                      const price = parsePrice(item.price || 0);
-                      const itemTotal = price * qty;
-
-                      const prodId = String(item.productId || (item.docId ? item.docId.split("_")[0] : item.id) || "");
-                      const matchedProduct = allProducts?.find((p) => String(p.id) === prodId || String(p.productId) === prodId);
-                      const isCombo = item.category === "Combo" || item.type === "combo" || matchedProduct?.category === "Combo" || matchedProduct?.type === "combo";
-                      const availableStock = Number(matchedProduct?.stock ?? matchedProduct?.totalStock ?? item.stock ?? item.totalStock ?? 0);
-
-                      // Calculate maximum allowed quantity for this specific line item
-                      let maxAllowedQty = 999;
-                      if (isCombo) {
-                        const otherQty = itemsToCheckout
-                          .filter((it, idx) => getItemKey(it, idx) !== itemKey && String(it.productId || (it.docId ? it.docId.split("_")[0] : it.id)) === prodId)
-                          .reduce((sum, it) => sum + (parseInt(it.qty || it.quantity || 1, 10) || 1), 0);
-                        maxAllowedQty = Math.max(1, availableStock - otherQty);
-                      } else {
-                        const unitGrams = parseWeightToGrams(item.selectedWeight || item.weight || item.weights?.[0]) || 1;
-                        const otherGrams = itemsToCheckout
-                          .filter((it, idx) => getItemKey(it, idx) !== itemKey && String(it.productId || (it.docId ? it.docId.split("_")[0] : it.id)) === prodId)
-                          .reduce((sum, it) => {
-                            const w = it.selectedWeight || it.weight || it.weights?.[0];
-                            return sum + parseWeightToGrams(w) * (parseInt(it.qty || it.quantity || 1, 10) || 1);
-                          }, 0);
-                        const remainingGrams = Math.max(0, availableStock - otherGrams);
-                        maxAllowedQty = Math.max(1, Math.floor(remainingGrams / unitGrams));
-                      }
-
-                      // Total requested across all items sharing this product
-                      const totalRequestedForProduct = isCombo
-                        ? itemsToCheckout
-                            .filter((it) => String(it.productId || (it.docId ? it.docId.split("_")[0] : it.id)) === prodId)
-                            .reduce((sum, it) => sum + (parseInt(it.qty || it.quantity || 1, 10) || 1), 0)
-                        : itemsToCheckout
-                            .filter((it) => String(it.productId || (it.docId ? it.docId.split("_")[0] : it.id)) === prodId)
-                            .reduce((sum, it) => {
-                              const w = it.selectedWeight || it.weight || it.weights?.[0];
-                              return sum + parseWeightToGrams(w) * (parseInt(it.qty || it.quantity || 1, 10) || 1);
-                            }, 0);
-
-                      const isOut = availableStock <= 0;
-                      const exceedsStock = availableStock > 0 && totalRequestedForProduct > availableStock;
-                      const lowStock = !isOut && !exceedsStock && isLowStock(availableStock, isCombo);
-
-                      return (
-                        <tr key={itemKey} className="border-b align-top">
-                          <td className="py-3 px-2">{index + 1}</td>
-
-                          <td className="py-3 px-2">
-                            <img
-                              src={productImage}
-                              alt={`${item.name} - Kavi's Dry Fruits`}
-                              className="w-12 h-12 rounded object-cover bg-gray-100"
-                            />
-                          </td>
-
-                          <td className="py-3 px-2">
-                            <p className="font-medium leading-tight">{item.name}</p>
-                            {item.selectedWeight && (
-                              <p className="text-xs text-gray-600">Weight: {item.selectedWeight}</p>
-                            )}
-                            {isOut ? (
-                              <p className="text-xs text-red-600 font-semibold mt-1">Out of Stock</p>
-                            ) : exceedsStock ? (
-                              <p className="text-xs text-red-600 font-semibold mt-1">
-                                ⚠️ Exceeds stock (Only {formatStockDisplay(availableStock, isCombo)} available)
+                    return (
+                      <article key={itemKey} className="flex gap-3 rounded-2xl border border-slate-200 bg-white p-3 sm:gap-4 sm:p-4">
+                        <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-slate-100 sm:h-24 sm:w-24">
+                          <img
+                            src={productImage}
+                            alt={`${item.name} - Kavi's Dry Fruits`}
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <h3 className="line-clamp-2 text-sm font-bold leading-5 text-slate-900 sm:text-base">{item.name}</h3>
+                              <p className="mt-1 text-xs text-slate-500">
+                                {item.selectedWeight || item.weight || (isCombo ? "Gift combo" : "Premium quality")}
                               </p>
-                            ) : lowStock ? (
-                              <p className="text-xs text-amber-600 font-medium mt-1">
-                                ⚡ Low stock ({formatStockDisplay(availableStock, isCombo)} left)
-                              </p>
-                            ) : null}
-                          </td>
-
-                          <td className="py-3 px-3 text-right">₹{price.toFixed(2)}</td>
-
-                          {/* Qty control */}
-                          <td className="py-3 px-2 text-center">
-                            <div className="flex items-center justify-center gap-2">
+                            </div>
+                            <p className="shrink-0 text-sm font-black text-slate-900">₹{itemTotal.toFixed(2)}</p>
+                          </div>
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                            <div className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 p-1">
                               <button
                                 type="button"
                                 onClick={() => updateQty(itemKey, -1)}
-                                className="w-7 h-7 flex items-center justify-center rounded-full bg-gray-200 hover:bg-gray-300 cursor-pointer text-gray-800 transition-colors"
+                                aria-label={`Decrease quantity of ${item.name}`}
+                                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-600 transition hover:bg-white hover:text-emerald-700"
                               >
-                                -
+                                <FiMinus className="h-3.5 w-3.5" />
                               </button>
-
                               <input
                                 type="number"
                                 value={qty}
-                                onChange={(e) => setQty(itemKey, e.target.value)}
+                                onChange={(event) => setQty(itemKey, event.target.value)}
                                 min={1}
-                                className="w-12 text-center border rounded px-1 py-1 font-medium"
+                                aria-label={`Quantity of ${item.name}`}
+                                className="w-9 border-0 bg-transparent p-0 text-center text-sm font-bold text-slate-800 focus:ring-0"
                               />
-
                               <button
                                 type="button"
-                                onClick={() => updateQty(itemKey, +1)}
-                                className="w-7 h-7 flex items-center justify-center rounded-full bg-gray-200 hover:bg-gray-300 cursor-pointer text-gray-800 transition-colors"
+                                onClick={() => updateQty(itemKey, 1)}
+                                aria-label={`Increase quantity of ${item.name}`}
+                                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-600 transition hover:bg-white hover:text-emerald-700"
                               >
-                                +
+                                <FiPlus className="h-3.5 w-3.5" />
                               </button>
                             </div>
-                          </td>
+                            <span className="text-xs font-medium text-slate-500">₹{price.toFixed(2)} each</span>
+                          </div>
+                          {availableStock <= 0 ? (
+                            <p className="mt-2 text-xs font-semibold text-rose-600">Currently out of stock</p>
+                          ) : exceedsStock ? (
+                            <p className="mt-2 text-xs font-semibold text-rose-600">
+                              Requested quantity exceeds available stock ({formatStockDisplay(availableStock, isCombo)})
+                            </p>
+                          ) : lowStock ? (
+                            <p className="mt-2 text-xs font-semibold text-amber-600">
+                              Only {formatStockDisplay(availableStock, isCombo)} available
+                            </p>
+                          ) : null}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
 
-                          <td className="py-3 px-2 text-right font-medium">₹{itemTotal.toFixed(2)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+              <div className="my-7 h-px bg-slate-100" />
 
-            {/* Order Summary */}
-            <h3 className="text-xl font-bold mb-4">Order Summary</h3>
+              <div className="space-y-4 font-medium">
+                <h3 className="text-lg font-black text-slate-900">Order summary</h3>
+                <div className="flex justify-between text-sm text-slate-500">
+                  <span>Subtotal</span>
+                  <span className="font-semibold text-slate-700">₹{displayedSubtotal.toFixed(2)}</span>
+                </div>
 
-            <div className="space-y-3 font-medium">
-              {/* 1. Subtotal */}
-              <div className="flex justify-between text-slate-600">
-                <span>Sub Total</span>
-                <span>₹{subtotal.toFixed(2)}</span>
-              </div>
-
-              {/* 2. Coupon Section */}
-              <div className="my-4 p-4 bg-emerald-50 rounded-2xl border border-emerald-100 shadow-sm">
-                <label className="block text-[10px] font-black text-emerald-700 mb-2 uppercase tracking-[0.15em]">
-                  Apply Coupon
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={couponCode}
-                    onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-                    placeholder="CODE"
-                    disabled={appliedCoupon}
-                    className="flex-1 px-3 py-2 text-sm border border-emerald-200 rounded-xl focus:ring-2 focus:ring-emerald-500/20 bg-white font-bold"
-                  />
-                  {appliedCoupon ? (
-                    <button
-                      type="button"
-                      onClick={handleRemoveCoupon}
-                      className="px-4 py-2 text-xs font-black bg-rose-500 text-white rounded-xl hover:bg-rose-600 transition-all shadow-md shadow-rose-200"
-                    >
-                      REMOVE
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleApplyCoupon}
-                      className="px-4 py-2 text-xs font-black bg-emerald-900 text-white rounded-xl hover:bg-emerald-800 transition-all shadow-md shadow-emerald-200"
-                    >
-                      APPLY
-                    </button>
+                <div className="rounded-2xl border border-emerald-100 bg-emerald-50/70 p-4">
+                  <label className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-800">
+                    <FiTag className="h-4 w-4" />
+                    Discount code
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={couponCode}
+                      onChange={(event) => setCouponCode(event.target.value.toUpperCase())}
+                      placeholder="Enter your code"
+                      disabled={Boolean(appliedCoupon)}
+                      className="min-w-0 flex-1 rounded-xl border border-emerald-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 disabled:bg-emerald-50"
+                    />
+                    {appliedCoupon ? (
+                      <button
+                        type="button"
+                        onClick={handleRemoveCoupon}
+                        className="rounded-xl bg-white px-4 text-xs font-bold text-rose-600 ring-1 ring-rose-200 transition hover:bg-rose-50"
+                      >
+                        Remove
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleApplyCoupon}
+                        className="rounded-xl bg-emerald-800 px-4 text-xs font-bold text-white transition hover:bg-emerald-900"
+                      >
+                        Apply
+                      </button>
+                    )}
+                  </div>
+                  {appliedCoupon && (
+                    <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                      <FiCheck className="h-4 w-4" />
+                      {appliedCoupon.code} applied
+                    </p>
                   )}
                 </div>
-                {appliedCoupon && (
-                  <p className="mt-2 text-[10px] text-emerald-600 font-black flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse" />
-                    {appliedCoupon.code} APPLIED SUCCESSFULLY!
-                  </p>
-                )}
-              </div>
 
               {/* 3. Discount (Conditional) */}
-              {couponDiscount > 0 && (
-                <div className="flex justify-between text-emerald-600 italic">
-                  <span>Discount Applied</span>
-                  <span>- ₹{couponDiscount.toFixed(2)}</span>
+              {displayedDiscount > 0 && (
+                <div className="flex justify-between text-sm font-semibold text-emerald-700">
+                  <span>Discount</span>
+                  <span>-₹{displayedDiscount.toFixed(2)}</span>
                 </div>
               )}
 
               {/* 4. Shipping */}
-              <div className="flex justify-between text-slate-600">
-                <span>Delivery Charges</span>
-                <span>₹{shippingCost.toFixed(2)}</span>
+              <div className="flex justify-between text-sm text-slate-500">
+                <span>
+                  Delivery
+                  {shippingRatePerKg > 0 && (
+                    <span className="ml-1 text-xs">
+                      ({shippingWeightUnits} x 1000 g at ₹{shippingRatePerKg}/1000 g)
+                    </span>
+                  )}
+                </span>
+                <span className="font-semibold text-slate-700">₹{displayedShippingCharge.toFixed(2)}</span>
               </div>
 
-              <div className="pt-2 border-t border-dashed border-slate-200" />
+              <div className="border-t border-dashed border-slate-200 pt-4" />
 
               {/* 5. Final Total */}
-              <div className="flex justify-between text-xl font-black text-slate-900 pt-1">
+              <div className="flex items-end justify-between">
                 <span>Total Amount</span>
-                <span className="text-emerald-700">₹{finalAmount.toFixed(2)}</span>
+                <span className="text-2xl font-black tracking-tight text-emerald-700">₹{displayedAmount.toFixed(2)}</span>
               </div>
 
               {/* 6. Extra Info (Separated) */}
-              <div className="mt-6 p-4 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">Order Details</p>
-                <div className="flex justify-between text-xs text-slate-500 font-bold">
-                  <span>Total Items</span>
-                  <span>{itemsToCheckout.length} items</span>
+              <div className="space-y-2 rounded-2xl border border-slate-100 bg-slate-50 p-4">
+                <p className="mb-3 text-[10px] font-black uppercase tracking-widest text-slate-400">Order details</p>
+                <div className="flex justify-between text-xs font-semibold text-slate-500">
+                  <span>Items</span>
+                  <span>{itemsToCheckout.reduce((total, item) => total + (parseInt(item.qty || item.quantity || 1, 10) || 1), 0)}</span>
                 </div>
-                <div className="flex justify-between text-xs text-slate-500 font-bold">
-                  <span>Estimated Weight</span>
-                  <span>
-                    {itemsToCheckout.reduce((total, item) => {
-                      const weightStr = String(item.selectedWeight || "").toLowerCase();
-                      let weight = parseFloat(weightStr.replace(/[()]/g, ""));
-                      
-                      if (isNaN(weight) || weight === 0) {
-                        // Fallback 1: Combo-specific fields
-                        weight = Number(item.totalWeight || item.comboDetails?.totalWeight || 0);
-                        
-                        // Fallback 2: Sum individual items if still 0
-                        if (weight === 0) {
-                          const items = item.combos || item.comboItems || [];
-                          weight = items.reduce((sum, sub) => {
-                            const wStr = String(sub.weight || "").replace(/[()]/g, "").toLowerCase();
-                            let w = parseFloat(wStr) || 0;
-                            if (wStr.includes("kg") || wStr.includes("k")) w *= 1000;
-                            return sum + w;
-                          }, 0);
-                        }
-                      } else if (weightStr.includes("kg") || weightStr.includes("k")) {
-                        weight *= 1000;
-                      }
-                      
-                      const qty = parseInt(item.qty || item.quantity || 1, 10) || 1;
-                      return total + (weight * qty);
-                    }, 0).toLocaleString()} g
-                  </span>
+                <div className="flex justify-between text-xs font-semibold text-slate-500">
+                  <span>Estimated weight</span>
+                  <span>{totalWeightGrams.toLocaleString()} g</span>
                 </div>
               </div>
 
               {/* Delivery Details */}
-              <div className="bg-green-50 p-4 rounded-md border border-green-200 mt-4 relative overflow-hidden">
+              <div className="relative overflow-hidden rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-50 to-white p-4">
                 {isCalculatingDelivery && (
-                  <div className="absolute inset-0 bg-white/60 flex items-center justify-center z-10 backdrop-blur-[1px]">
-                    <div className="w-5 h-5 border-2 border-green-600 border-t-transparent rounded-full animate-spin"></div>
+                  <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/70 backdrop-blur-[1px]">
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent" />
                   </div>
                 )}
-                <h3 className="font-bold text-green-800 mb-2 flex items-center justify-between">
-                  Delivery Information
-                  {deliveryInfo.distance > 0 && <span className="text-[10px] bg-green-200 text-green-800 px-2 py-0.5 rounded-full uppercase">Calculated</span>}
+                <h3 className="mb-4 flex items-center gap-2 font-bold text-slate-900">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-emerald-700 shadow-sm"><FiTruck /></span>
+                  Delivery estimate
+                  {deliveryInfo.distance > 0 && <span className="ml-auto rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-emerald-800">Ready</span>}
                 </h3>
-                <div className="grid grid-cols-1 gap-3 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-gray-600">From (Store):</span>
-                    <span className="font-semibold">{shippingSettings.store_city || "Tirupattur"}, {shippingSettings.store_zip}</span>
+                <div className="space-y-3 text-xs">
+                  <div className="flex items-start justify-between gap-4">
+                    <span className="text-slate-500">From store</span>
+                    <span className="text-right font-semibold text-slate-800">{shippingSettings.store_city || "Tirupattur"}, {shippingSettings.store_zip}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-600">To (You):</span>
-                    <span className="font-semibold text-right max-w-[150px] truncate">{deliveryInfo.areaName || "Enter Location"}</span>
+                  <div className="flex items-start justify-between gap-4">
+                    <span className="flex shrink-0 items-center gap-1 text-slate-500"><FiMapPin /> Deliver to</span>
+                    <span className="max-w-[65%] text-right font-semibold text-slate-800">{deliveryInfo.areaName || "Add your address"}</span>
                   </div>
-                  <div className="flex justify-between border-t border-green-100 pt-2">
-                    <span className="text-gray-600">Estimated Distance:</span>
-                    <span className="font-bold text-green-800">{deliveryInfo.distance} KM</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-600">Delivery Charge:</span>
-                    <span className="font-bold text-green-700">₹{deliveryInfo.charge}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-600">Estimated Time:</span>
-                    <span className="font-semibold">{deliveryInfo.time}</span>
+                  <div className="grid grid-cols-2 gap-3 border-t border-emerald-100 pt-3">
+                    <div>
+                      <p className="text-slate-500">Distance</p>
+                      <p className="mt-1 font-bold text-slate-800">{deliveryInfo.distance} km</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-slate-500">Estimated time</p>
+                      <p className="mt-1 font-bold text-slate-800">{deliveryInfo.time}</p>
+                    </div>
                   </div>
                 </div>
-                {subtotal >= 999 && (
-                  <p className="text-xs text-green-600 font-bold mt-2">✓ Free Delivery Applied</p>
-                )}
               </div>
-            </div>
-          </div>
+              <div className="flex items-center gap-3 rounded-2xl bg-slate-900 p-4 text-white">
+                <FiShield className="h-5 w-5 shrink-0 text-emerald-300" />
+                <div>
+                  <p className="text-xs font-bold">Safe and secure payment</p>
+                  <p className="mt-0.5 text-[11px] text-slate-300">Your payment is processed securely by Razorpay.</p>
+                </div>
+              </div>
+              </div>
+            </section>
+          </aside>
 
-          {/* Billing form comes second */}
           <form
+            id="checkout-form"
             onSubmit={handleSubmit}
-            className="md:col-span-2 space-y-6 bg-white p-6 rounded-md border border-green-300 shadow"
+            className="space-y-7 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
           >
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-2xl font-bold">Billing Details</h2>
+            <div className="flex flex-col justify-between gap-4 border-b border-slate-100 pb-6 sm:flex-row sm:items-center">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-700">Delivery details</p>
+                <h2 className="mt-1 text-2xl font-black tracking-tight text-slate-900">Where should we send it?</h2>
+                <p className="mt-1 text-sm text-slate-500">Enter the address for this order.</p>
+              </div>
               <button
                 type="button"
                 onClick={fetchCurrentLocation}
                 disabled={isCalculatingDelivery}
-                className="flex items-center gap-2 text-xs font-bold bg-green-100 text-green-700 px-3 py-2 rounded-full hover:bg-green-200 transition-colors"
+                className="inline-flex items-center justify-center gap-2 self-start rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-60 sm:self-auto"
               >
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-                </svg>
+                <FiMapPin className="h-4 w-4" />
                 Use My Location
               </button>
             </div>
 
-            <div className="mb-4">
-              <h3 className="font-semibold mb-2">Saved Addresses</h3>
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-800">Saved addresses</h3>
+                {savedAddresses.length > 0 && (
+                  <span className="text-xs font-medium text-slate-400">Choose to autofill</span>
+                )}
+              </div>
               {savedAddresses.length > 0 ? (
-                savedAddresses.map((addr, idx) => (
-                  <div
-                    key={idx}
-                    className="border p-3 mb-2 rounded cursor-pointer hover:bg-green-50"
-                    onClick={() => autofillAddress(addr)}
-                  >
-                    <p className="font-semibold">{addr.fullname}</p>
-                    <p>{`${addr.street}, ${addr.city}, ${addr.state}, ${addr.zip}, ${addr.country}`}</p>
-                    <p>{addr.contact}</p>
-                    <p>{addr.email}</p>
-                  </div>
-                ))
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {savedAddresses.map((addr, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => autofillAddress(addr)}
+                      className="group rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-emerald-400 hover:bg-emerald-50/50 focus:outline-none focus:ring-4 focus:ring-emerald-500/10"
+                    >
+                      <span className="flex items-center justify-between gap-3">
+                        <span className="truncate text-sm font-bold text-slate-900">{addr.fullname}</span>
+                        <FiMapPin className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:text-emerald-600" />
+                      </span>
+                      <span className="mt-1 block line-clamp-2 text-xs leading-5 text-slate-500">
+                        {`${addr.street}, ${addr.city}, ${addr.state}, ${addr.zip}`}
+                      </span>
+                      <span className="mt-2 block text-[11px] font-medium text-slate-400">{addr.contact}</span>
+                    </button>
+                  ))}
+                </div>
               ) : (
-                <p>No saved addresses found.</p>
+                <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs text-slate-500">No saved addresses yet. Your details can be saved after checkout.</p>
               )
               }
-            </div>
+            </section>
 
-            <div className="grid sm:grid-cols-2 gap-4">
-              {["fullname", "email", "contact"].map((field) => (
-                <div key={field}>
-                  <label className="block text-sm font-semibold mb-1">
-                    {field.charAt(0).toUpperCase() + field.slice(1)} *
+            <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">
+              {["fullname", "email", "contact"].map((field) => {
+                const labels = { fullname: "Full name", email: "Email address", contact: "Phone number" };
+                const autocomplete = { fullname: "name", email: "email", contact: "tel" };
+                return (
+                  <div key={field}>
+                  <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                    {labels[field]} *
                   </label>
                   <input
-                    type="text"
+                    type={field === "email" ? "email" : field === "contact" ? "tel" : "text"}
                     name={field}
                     value={form[field]}
                     onChange={handleChange}
                     onBlur={handleBlur}
-                    className="w-full border bg-white border-green-400 rounded-md px-3 py-2"
+                    autoComplete={autocomplete[field]}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-500/10"
                   />
-                  {errors[field] && <p className="text-red-600 text-xs mt-1">{errors[field]}</p>}
-                </div>
-              ))}
+                  {errors[field] && <p className="mt-1.5 text-xs font-medium text-rose-600">{errors[field]}</p>}
+                  </div>
+                );
+              })}
 
               <div>
-                <label className="block text-sm font-semibold mb-1">Street *</label>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">Street address *</label>
                 <input
                   type="text"
                   name="street"
                   value={form.street}
                   onChange={handleChange}
                   onBlur={handleBlur}
-                  className="w-full border bg-white border-green-400 rounded-md px-3 py-2"
+                  autoComplete="street-address"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-500/10"
                 />
-                {errors.street && <p className="text-red-600 text-xs mt-1">{errors.street}</p>}
+                {errors.street && <p className="mt-1.5 text-xs font-medium text-rose-600">{errors.street}</p>}
               </div>
 
               <div>
-                <label className="block text-sm font-semibold mb-1">City *</label>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">City *</label>
                 <input
                   type="text"
                   name="city"
                   value={form.city}
                   onChange={handleChange}
                   onBlur={handleBlur}
-                  className="w-full border bg-white border-green-400 rounded-md px-3 py-2"
+                  autoComplete="address-level2"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-500/10"
                 />
-                {errors.city && <p className="text-red-600 text-xs mt-1">{errors.city}</p>}
+                {errors.city && <p className="mt-1.5 text-xs font-medium text-rose-600">{errors.city}</p>}
               </div>
 
               <div>
-                <label className="block text-sm font-semibold mb-1">State *</label>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">State *</label>
                 <select
                   name="state"
                   value={form.state}
                   onChange={handleChange}
                   onBlur={handleBlur}
-                  className="w-full border bg-white border-green-400 rounded-md px-3 py-2"
+                  autoComplete="address-level1"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-500/10"
                 >
                   <option value="">Select State</option>
                   {indianStates.map((s) => (
@@ -1370,61 +1466,76 @@
                     </option>
                   ))}
                 </select>
-                {errors.state && <p className="text-red-600 text-xs mt-1">{errors.state}</p>}
+                {errors.state && <p className="mt-1.5 text-xs font-medium text-rose-600">{errors.state}</p>}
               </div>
 
               <div>
-                <label className="block text-sm font-semibold mb-1">Country *</label>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">Country *</label>
                 <select
                   name="country"
                   value={form.country}
                   onChange={handleChange}
                   onBlur={handleBlur}
-                  className="w-full border bg-white border-green-400 rounded-md px-3 py-2"
+                  autoComplete="country-name"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-500/10"
                 >
                   <option value="India">India</option>
                 </select>
-                {errors.country && <p className="text-red-600 text-xs mt-1">{errors.country}</p>}
+                {errors.country && <p className="mt-1.5 text-xs font-medium text-rose-600">{errors.country}</p>}
               </div>
 
               <div>
-                <label className="block text-sm font-semibold mb-1">ZIP *</label>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">PIN code *</label>
                 <input
                   type="text"
                   name="zip"
                   value={form.zip}
                   onChange={handleChange}
                   onBlur={handleBlur}
-                  className="w-full border bg-white border-green-400 rounded-md px-3 py-2"
+                  inputMode="numeric"
+                  maxLength={6}
+                  autoComplete="postal-code"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-500/10"
                 />
-                {errors.zip && <p className="text-red-600 text-xs mt-1">{errors.zip}</p>}
+                {errors.zip && <p className="mt-1.5 text-xs font-medium text-rose-600">{errors.zip}</p>}
               </div>
             </div>
 
-            <div>
-              <label className="block text-sm font-semibold mb-1">Payment Method *</label>
-              <p className="text-sm font-medium">Online Payment</p>
-            </div>
+            <section className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-4 sm:p-5">
+              <p className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-600">Payment method</p>
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-white text-emerald-700 shadow-sm">
+                  <FiCreditCard className="h-5 w-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-slate-900">Online payment</p>
+                  <p className="mt-0.5 text-xs text-slate-500">UPI, cards, net banking and supported wallets</p>
+                </div>
+                <span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-100">
+                  RAZORPAY
+                </span>
+              </div>
+            </section>
 
-            <button
-              type="submit"
-              className={`w-full px-6 py-2 rounded mt-4 transition cursor-pointer text-white font-semibold ${
-                isPlacingOrder || !isMinimumMet ? "bg-gray-400 cursor-not-allowed" : "bg-green-700 hover:bg-green-800"
-              }`}
-              disabled={isPlacingOrder || !isMinimumMet}
-            >
-              {`Place Order (₹${finalAmount.toFixed(2)})`}
-            </button>
-
-            {/* Minimum purchase notice */}
-            {!isMinimumMet && (
-              <p className="mt-2 text-sm text-red-600">
-                Minimum order value is ₹{MIN_PURCHASE}. Add ₹{remainingToMin.toFixed(2)} more to enable placing the order.
+            <div className="space-y-3 border-t border-slate-100 pt-6">
+              <button
+                type="submit"
+                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 px-5 py-4 text-sm font-bold text-white shadow-lg shadow-emerald-900/10 transition hover:bg-emerald-800 focus:outline-none focus:ring-4 focus:ring-emerald-500/20 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
+                disabled={isPlacingOrder || itemsToCheckout.length === 0}
+              >
+                <FiShield className="h-4 w-4" />
+                Continue to secure payment
+                <span className="ml-auto rounded-xl bg-white/15 px-3 py-1.5">₹{displayedAmount.toFixed(2)}</span>
+              </button>
+              <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-400">
+                <FiCheck className="h-3.5 w-3.5 text-emerald-600" />
+                Your order total is confirmed securely before payment.
               </p>
-            )}
+            </div>
           </form>
 
-        </div>
+          </div>
+        </main>
       </>
     );
   };

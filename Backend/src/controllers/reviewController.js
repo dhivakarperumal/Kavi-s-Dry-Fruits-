@@ -17,15 +17,24 @@ exports.getReviews = async (req, res) => {
 
 exports.addReview = async (req, res) => {
     try {
-        const { productId, productName, userName, user, comment: bodyComment, image, selected, userId, orderId, rating } = req.body;
+        const { productId, productName, userName, user, comment: bodyComment, image, orderId, rating } = req.body;
         const finalUserName = userName || user || 'Anonymous';
         const finalComment = bodyComment || req.body.comment || 'No comment provided';
         const reviewId = createReviewId();
+        const authenticatedUserId = req.user?.userUuid || null;
 
-        if (userId && orderId) {
+        if (orderId && authenticatedUserId) {
+            const [orders] = await db.query(
+                'SELECT orderId FROM orders WHERE orderId = ? AND userId = ? LIMIT 1',
+                [orderId, authenticatedUserId]
+            );
+            if (orders.length === 0) {
+                return res.status(403).json({ message: 'You may only review your own orders.' });
+            }
+
             const [existingReviews] = await db.query(
                 'SELECT id, reviewId, comment FROM reviews WHERE userId = ? AND orderId = ? LIMIT 1',
-                [userId, orderId]
+                [authenticatedUserId, orderId]
             );
             if (existingReviews.length > 0) {
                 return res.status(409).json({
@@ -37,7 +46,7 @@ exports.addReview = async (req, res) => {
 
         const [result] = await db.query(
             'INSERT INTO reviews (reviewId, productId, productName, userName, comment, image, selected, userId, orderId, rating) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [reviewId, productId || null, productName || null, finalUserName, finalComment, image || null, Boolean(selected) || false, userId || null, orderId || null, Number(rating) || 0]
+            [reviewId, req.params.id || productId || null, productName || null, finalUserName, finalComment, image || null, false, authenticatedUserId, authenticatedUserId ? orderId || null : null, Number(rating) || 0]
         );
 
         res.status(201).json({ id: result.insertId, reviewId, message: 'Review added' });

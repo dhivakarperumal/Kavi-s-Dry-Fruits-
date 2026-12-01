@@ -98,6 +98,19 @@ const tables = {
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
   `,
+  payment_attempts: `
+    CREATE TABLE IF NOT EXISTS payment_attempts (
+      id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      userId VARCHAR(36) NOT NULL,
+      razorpayOrderId VARCHAR(100) NOT NULL UNIQUE,
+      amountPaise INT UNSIGNED NOT NULL,
+      orderData JSON NOT NULL,
+      paymentId VARCHAR(100),
+      status ENUM('created', 'verified', 'completed') NOT NULL DEFAULT 'created',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_payment_attempt_user_status (userId, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `,
   coupons: `
     CREATE TABLE IF NOT EXISTS coupons (
       id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
